@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import type { SupabaseService } from "../supabase/supabase.service.js";
+import { SupabaseService } from "../supabase/supabase.service.js";
 import type { SupabaseUser } from "../supabase/supabase-auth.js";
 import type { AvatarUploadDto, UpdateProfileDto } from "./profile.schemas.js";
 

@@ -19,7 +19,7 @@ import {
   signInSchema,
   signUpSchema,
 } from "./auth.schemas.js";
-import type { AuthService } from "./auth.service.js";
+import { AuthService } from "./auth.service.js";
 
 @ApiTags("auth")
 @Public()

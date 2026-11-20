@@ -5,9 +5,9 @@ import {
   InternalServerErrorException,
   UnauthorizedException,
 } from "@nestjs/common";
-import type { Mailer } from "@nestjs/mail";
+import { Mailer } from "@nestjs/mail";
 import { VerificationMail } from "../mail/verification.mail.js";
-import type { SupabaseService } from "../supabase/supabase.service.js";
+import { SupabaseService } from "../supabase/supabase.service.js";
 import type {
   ResendVerificationDto,
   SignInDto,

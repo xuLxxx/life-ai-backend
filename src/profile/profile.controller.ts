@@ -9,7 +9,7 @@ import {
   type UpdateProfileDto,
   updateProfileSchema,
 } from "./profile.schemas.js";
-import type { ProfileService } from "./profile.service.js";
+import { ProfileService } from "./profile.service.js";
 
 @ApiTags("profile")
 @ApiBearerAuth()

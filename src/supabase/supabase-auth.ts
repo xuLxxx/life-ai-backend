@@ -1,9 +1,9 @@
 import {
-  type AuthenticationRegistry,
+  AuthenticationRegistry,
   JwtBearerProvider,
   type JwtClaims,
 } from "@nestjs/authentication";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 
 export interface SupabaseUser {
   id: string;
@@ -13,7 +13,9 @@ export interface SupabaseUser {
 
 @Injectable()
 export class SupabaseAuth extends JwtBearerProvider<SupabaseUser> {
-  constructor(registry: AuthenticationRegistry) {
+  constructor(
+    @Inject(AuthenticationRegistry) registry: AuthenticationRegistry,
+  ) {
     super({
       jwks: `${process.env.SUPABASE_URL}/auth/v1/.well-known/jwks.json`,
       issuer: `${process.env.SUPABASE_URL}/auth/v1`,
