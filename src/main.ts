@@ -19,7 +19,7 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle("Life AI API")
-    .setDescription("用户认证、邮箱验证、资料与头像接口")
+    .setDescription("用户认证、资料、记账记录与 DeepSeek AI 聊天接口")
     .setVersion("1.0")
     .addBearerAuth()
     .build();

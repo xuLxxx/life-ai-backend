@@ -10,6 +10,8 @@ import {
   SmtpTransport,
 } from "@nestjs/mail";
 import { createObserveModule } from "@nestjs/observe";
+import { AiController } from "./ai/ai.controller.js";
+import { AiService } from "./ai/ai.service.js";
 import { AppController } from "./app.controller.js";
 import { AppService } from "./app.service.js";
 import { AuthController } from "./auth/auth.controller.js";
@@ -19,6 +21,8 @@ import { ProfileController } from "./profile/profile.controller.js";
 import { ProfileService } from "./profile/profile.service.js";
 import { SupabaseService } from "./supabase/supabase.service.js";
 import { SupabaseAuth } from "./supabase/supabase-auth.js";
+import { TransactionsController } from "./transactions/transactions.controller.js";
+import { TransactionsService } from "./transactions/transactions.service.js";
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule({
   skipInstrumentation: (instance) => instance instanceof MailTransport,
@@ -51,7 +55,13 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule({
       serviceId: "liveai-dev",
     }),
   ],
-  controllers: [AppController, AuthController, ProfileController],
+  controllers: [
+    AppController,
+    AuthController,
+    ProfileController,
+    TransactionsController,
+    AiController,
+  ],
   providers: [
     AppService,
     SupabaseAuth,
@@ -59,6 +69,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule({
     AuthService,
     ProfileService,
     VerificationMail,
+    TransactionsService,
+    AiService,
   ],
 })
 export class AppModule {}
