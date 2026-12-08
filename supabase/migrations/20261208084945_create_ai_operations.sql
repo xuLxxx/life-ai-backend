@@ -1,0 +1,1 @@
+-- HITL 状态使用 LangGraph Postgres checkpointer 持久化，无需额外的业务操作表。

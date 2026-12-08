@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@langchain/core": "^1.5.2",
+    "@langchain/langgraph-checkpoint-postgres": "1.2.0",
     "@langchain/openai": "1.8.6",
     "@nestjs/authentication": "^0.1.6",
     "@nestjs/common": "^12.0.1",
