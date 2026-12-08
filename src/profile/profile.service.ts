@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
+import { maskEmail } from "../common/mask-email.js";
 import { SupabaseService } from "../supabase/supabase.service.js";
 import type { SupabaseUser } from "../supabase/supabase-auth.js";
 import type { AvatarUploadDto, UpdateProfileDto } from "./profile.schemas.js";
@@ -15,7 +16,7 @@ export class ProfileService {
       .eq("id", user.id)
       .single();
     if (error) throw new BadRequestException(error.message);
-    return this.mapProfile(data);
+    return this.mapProfile(data, user.email);
   }
 
   async update(user: SupabaseUser, token: string, dto: UpdateProfileDto) {
@@ -43,7 +44,7 @@ export class ProfileService {
         });
       if (authError) throw new BadRequestException(authError.message);
     }
-    return this.mapProfile(data);
+    return this.mapProfile(data, user.email);
   }
 
   async createAvatarUpload(user: SupabaseUser, dto: AvatarUploadDto) {
@@ -70,9 +71,10 @@ export class ProfileService {
     }
   }
 
-  private mapProfile(profile: Record<string, unknown>) {
+  private mapProfile(profile: Record<string, unknown>, email?: string) {
     return {
       id: profile.id,
+      email: maskEmail(email),
       displayName: profile.display_name,
       bio: profile.bio,
       avatarPath: profile.avatar_path,

@@ -11,6 +11,8 @@ import {
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request, Response } from "express";
+import { ApiCreatedEnvelope, ApiOkEnvelope } from "../common/swagger.js";
+import { AuthTokenResponseDto } from "./auth.responses.js";
 import {
   type ResendVerificationDto,
   resendVerificationSchema,
@@ -30,6 +32,10 @@ export class AuthController {
   @Post("sign-up")
   @HttpCode(201)
   @ApiOperation({ summary: "注册并发送邮箱验证邮件" })
+  @ApiCreatedEnvelope({
+    type: "null",
+    nullable: true,
+  })
   signUp(@Body({ schema: signUpSchema }) dto: SignUpDto) {
     return this.auth.signUp(dto);
   }
@@ -37,6 +43,7 @@ export class AuthController {
   @Post("sign-in")
   @HttpCode(200)
   @ApiOperation({ summary: "邮箱密码登录" })
+  @ApiOkEnvelope(AuthTokenResponseDto)
   async signIn(
     @Body({ schema: signInSchema }) dto: SignInDto,
     @Res({ passthrough: true }) response: Response,
@@ -49,6 +56,7 @@ export class AuthController {
   @Post("refresh-token")
   @HttpCode(200)
   @ApiOperation({ summary: "使用 Cookie 中的 refresh token 刷新 access token" })
+  @ApiOkEnvelope(AuthTokenResponseDto)
   async refreshToken(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
@@ -73,6 +81,7 @@ export class AuthController {
   @Post("resend-verification")
   @HttpCode(200)
   @ApiOperation({ summary: "重新发送邮箱验证邮件" })
+  @ApiOkEnvelope({ type: "null", nullable: true })
   resend(
     @Body({ schema: resendVerificationSchema }) dto: ResendVerificationDto,
   ) {
