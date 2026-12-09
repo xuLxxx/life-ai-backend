@@ -1,3 +1,4 @@
+import type { BaseMessage } from "@langchain/core/messages";
 import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import { Command, isInterrupted } from "@langchain/langgraph";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
@@ -8,9 +9,14 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { createAgent, humanInTheLoopMiddleware } from "langchain";
+import {
+  createAgent,
+  humanInTheLoopMiddleware,
+  summarizationMiddleware,
+} from "langchain";
 import { SupabaseService } from "../supabase/supabase.service.js";
 import type { SupabaseUser } from "../supabase/supabase-auth.js";
+import { TransactionsService } from "../transactions/transactions.service.js";
 import type {
   ChatDto,
   CreateConversationDto,
@@ -25,14 +31,28 @@ import type {
   OperationEvent,
   WarningState,
 } from "./ai.types.js";
+import {
+  aiToolContextSchema,
+  createTransactionTools,
+} from "./transaction.tools.js";
 
 const SYSTEM_PROMPT = `你是 Life AI 的中文生活与记账助手。
-请简洁、准确、友好地回答用户。当前阶段没有可调用的记账工具，因此不要声称已经读取或修改任何账单。
-如果用户要求查询或修改账单，请说明后续接入记账工具后才能执行。`;
+请简洁、准确、友好地回答用户。你可以调用工具查询、统计、创建、修改和删除当前用户的记账记录。
+查询金额总计时优先使用统计工具，不要自行臆造账单数据。回答“本月开支”等问题时，将 expense 解释为支出、income 解释为收入。
+用户要求记账时，从自然语言中提取金额、收支类型、分类、日期和备注；信息不足时先追问，日期未说明可使用工具默认的今天。
+创建、修改或删除操作需要用户确认；只有用户批准后工具才会执行。工具结果优先于你的推测。`;
+const SUMMARY_PROMPT = `你是对话上下文压缩助手。请阅读以下历史消息，生成中文摘要，供后续对话继续使用。
+必须保留：用户目标、明确约束、关键事实、已确认决定、金额/日期/分类等结构化信息、尚未完成的事项。
+如果多条消息之间存在冲突，以较晚且明确的信息为准；不要臆造内容，不要提及“摘要过程”。只输出摘要内容。
+
+历史消息：
+{messages}`;
 const MESSAGE_WARNING_THRESHOLD = 30;
 const TOKEN_WARNING_RATIO = 0.8;
 const DEFAULT_TOKEN_LIMIT = 1_000_000;
-const MESSAGE_FETCH_LIMIT = 500;
+const DEFAULT_CONTEXT_WINDOW_MESSAGES = 20;
+const DEFAULT_SUMMARY_TRIGGER_MESSAGES = 40;
+const SUMMARY_TOKEN_RATIO = 0.7;
 
 type CursorPayload = { timestamp: string; id: string };
 
@@ -47,12 +67,26 @@ export class AiService {
     process.env.AI_MESSAGE_WARNING_THRESHOLD,
     MESSAGE_WARNING_THRESHOLD,
   );
+  private readonly contextWindowMessages = this.positiveInteger(
+    process.env.AI_CONTEXT_WINDOW_MESSAGES,
+    DEFAULT_CONTEXT_WINDOW_MESSAGES,
+  );
+  private readonly summaryTriggerMessages = Math.max(
+    this.positiveInteger(
+      process.env.AI_CONTEXT_SUMMARY_TRIGGER_MESSAGES,
+      DEFAULT_SUMMARY_TRIGGER_MESSAGES,
+    ),
+    this.contextWindowMessages + 1,
+  );
   private model?: ChatOpenAI;
   private agent?: ReturnType<typeof createAgent>;
   private checkpointer?: PostgresSaver;
   private checkpointerSetup?: Promise<void>;
 
-  constructor(private readonly supabase: SupabaseService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly transactions: TransactionsService,
+  ) {}
 
   async createConversation(
     user: SupabaseUser,
@@ -220,15 +254,7 @@ export class AiService {
       token,
       dto.conversationId,
     );
-    const history = await this.loadHistory(user, token, dto.conversationId);
-    const inputTokens = await this.countTokens([
-      new HumanMessage(dto.content),
-      ...history.map((message) =>
-        message.role === "assistant"
-          ? new AIMessage(message.content)
-          : new HumanMessage(message.content),
-      ),
-    ]);
+    const inputTokens = await this.countTokens([new HumanMessage(dto.content)]);
     const warning = this.warningState(conversation, inputTokens);
     yield { type: "warning" as const, data: warning };
 
@@ -236,12 +262,12 @@ export class AiService {
       conversationId: dto.conversationId,
       role: "user",
       content: dto.content,
-      tokenCount: await this.countTokens([new HumanMessage(dto.content)]),
+      tokenCount: inputTokens,
     });
     yield { type: "user" as const, data: this.mapMessage(userMessage) };
 
     const titlePromise =
-      conversation.title === "新会话" && conversation.message_count === 0
+      conversation.title === "新会话" || conversation.message_count === 0
         ? this.generateTitle(dto.content)
         : Promise.resolve<string | null>(null);
     const messages = [new HumanMessage(dto.content)];
@@ -259,6 +285,7 @@ export class AiService {
             feature: "chat",
             model: this.modelName,
           },
+          context: { user, token },
         },
       );
       let interrupts: Array<{ interruptId: string; payload: unknown }> = [];
@@ -342,6 +369,7 @@ export class AiService {
           user_id: user.id,
           feature: "chat-operation-resume",
         },
+        context: { user, token },
       },
     );
 
@@ -407,12 +435,45 @@ export class AiService {
       const checkpointer = await this.getCheckpointer();
       this.agent = createAgent({
         model: this.getModel(true),
-        tools: [],
+        tools: createTransactionTools(this.transactions),
         systemPrompt: SYSTEM_PROMPT,
         checkpointer,
+        contextSchema: aiToolContextSchema,
         middleware: [
+          summarizationMiddleware({
+            model: this.getModel(false),
+            trigger: [
+              { messages: this.summaryTriggerMessages },
+              {
+                tokens: Math.max(
+                  1,
+                  Math.floor(this.tokenLimit * SUMMARY_TOKEN_RATIO),
+                ),
+              },
+            ],
+            keep: { messages: this.contextWindowMessages },
+            tokenCounter: (messages) => this.countTokens(messages),
+            summaryPrompt: SUMMARY_PROMPT,
+            summaryPrefix: "以下是此前对话的关键摘要：",
+          }),
           humanInTheLoopMiddleware({
-            interruptOn: {},
+            interruptOn: {
+              create_transaction: {
+                allowedDecisions: ["approve", "reject"],
+                description:
+                  "请确认是否创建这条记账记录，确认后才会写入数据库。",
+              },
+              update_transaction: {
+                allowedDecisions: ["approve", "reject"],
+                description:
+                  "请确认是否修改这条记账记录，确认后才会写入数据库。",
+              },
+              delete_transaction: {
+                allowedDecisions: ["approve", "reject"],
+                description:
+                  "删除操作不可恢复，请确认是否继续删除这条记账记录。",
+              },
+            },
             interruptMode: "per_call",
             descriptionPrefix: "此操作会修改数据，需要用户确认",
           }),
@@ -462,7 +523,7 @@ export class AiService {
           {
             role: "system",
             content:
-              "下面是用户第一条消息，生成简短会话标题，5到15个字，只输出标题，不要标点和解释。",
+              "下面是用户第一条消息，生成简短会话标题，5到15个字，只输出标题，不要标点和解释，根据用户的信息生成，不要生成笼统的新对话，对话等标题，也不要偏离用户的信息。",
           },
           { role: "user", content: input.slice(0, 2_000) },
         ],
@@ -480,26 +541,6 @@ export class AiService {
       console.error("Generate AI conversation title failed", error);
       return input.slice(0, 15);
     }
-  }
-
-  private async loadHistory(
-    user: SupabaseUser,
-    token: string,
-    conversationId: string,
-  ) {
-    const { data, error } = await this.supabase
-      .forUser(token)
-      .from("ai_messages")
-      .select("id, role, content, created_at")
-      .eq("conversation_id", conversationId)
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(MESSAGE_FETCH_LIMIT);
-    if (error) throw new BadRequestException(error.message);
-    return (data ?? []).reverse() as Array<
-      Pick<MessageRow, "id" | "role" | "content" | "created_at">
-    >;
   }
 
   private async saveMessage(
@@ -561,7 +602,7 @@ export class AiService {
     return data as ConversationRow;
   }
 
-  private async countTokens(messages: Array<HumanMessage | AIMessage>) {
+  private async countTokens(messages: BaseMessage[]) {
     try {
       const result =
         await this.getModel(false).getNumTokensFromMessages(messages);
@@ -683,6 +724,11 @@ export class AiService {
   private positiveNumber(value: string | undefined, fallback: number) {
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  }
+
+  private positiveInteger(value: string | undefined, fallback: number) {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
   }
 
   private extractInterrupts(
